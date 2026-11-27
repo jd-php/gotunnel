@@ -43,6 +43,7 @@ Or clone and build:
 
 ```
 make            # bin/gotunnel and bin/gotunnel-server
+make install    # gotunnel + share into ~/.local/bin (PREFIX=... to change)
 make linux      # bin/linux/gotunnel-server, static linux/amd64 for the VPS
 ```
 
@@ -63,6 +64,26 @@ gotunnel-server -domain example.com -addr 127.0.0.1:8081 -tokens /etc/gotunnel/t
 
 ## Client
 
+The easiest way is `share` (installed by `make install` as a symlink to `gotunnel`). It asks
+for each setting and shows the default in brackets; press Enter to accept it:
+
+```
+$ cd ~/sites/myapp && share
+
+  Local site [https://myapp.test]:
+  Domain     [example.com]:
+  Subdomain  [myapp]:
+```
+
+The local site defaults to `<current dir>.test`, the subdomain to the folder name (clear it for a
+random one), and the domain to the last one you used. If no token is saved it asks for one too.
+`gotunnel -i` does the same.
+
+Once connected it prints a QR code of the public URL so you can open it on a phone
+(`-no-qr` turns it off).
+
+Non-interactive use:
+
 ```
 export GOTUNNEL_SERVER=example.com           # your server's domain (or pass -server)
 gotunnel -save-token <token>                 # stored in ~/.config/gotunnel/token
@@ -80,9 +101,10 @@ verification is skipped for local certificates.
 
 | flag | default | |
 |---|---|---|
-| `-server` | `$GOTUNNEL_SERVER` (required) | server domain (`localhost:PORT` uses plain ws, for testing) |
+| `-server` | `$GOTUNNEL_SERVER`, else the last domain used with `share` | server domain (`localhost:PORT` uses plain ws, for testing) |
 | `-token` | `$GOTUNNEL_TOKEN` or the saved token | |
 | `-subdomain` | random | |
+| `-no-qr` | off | don't print a QR code of the public URL |
 | `-host-header` | local host | `public` keeps the public hostname; any other value is sent literally |
 
 The local app always receives `X-Forwarded-Host` (the public hostname) and

@@ -31,20 +31,28 @@ import (
 	"github.com/jd-php/gotunnel/proto"
 )
 
+var (
+	showQR = true
+	lastQR string
+)
+
 // errFatal marks errors that reconnecting won't fix (bad token, name taken).
 type errFatal struct{ error }
 
 func main() {
-	server := flag.String("server", os.Getenv("GOTUNNEL_SERVER"), "tunnel server domain, e.g. example.com (default: $GOTUNNEL_SERVER)")
+	server := flag.String("server", os.Getenv("GOTUNNEL_SERVER"), "tunnel server domain, e.g. example.com (default: $GOTUNNEL_SERVER, else the last one used)")
 	token := flag.String("token", "", "auth token (default: $GOTUNNEL_TOKEN or ~/.config/gotunnel/token)")
 	sub := flag.String("subdomain", "", "subdomain to claim (default: random)")
 	hostHeader := flag.String("host-header", "", `Host header sent to the local app: "" keeps the local host (e.g. localhost:8000), "public" keeps the public hostname, anything else is used literally`)
+	noQR := flag.Bool("no-qr", false, "don't print a QR code of the public URL")
+	interact := flag.Bool("i", false, "ask for the local site, domain and subdomain (the default when run as \"share\")")
 	saveToken := flag.String("save-token", "", "save a token to ~/.config/gotunnel/token and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\n")
+		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n\n  share                                  (interactive: asks for site, domain, subdomain)\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	showQR = !*noQR
 
 	if *saveToken != "" {
 		if err := writeToken(*saveToken); err != nil {
@@ -55,20 +63,30 @@ func main() {
 	}
 	var target *url.URL
 	var err error
-	switch flag.NArg() {
-	case 0:
-		target, err = detectSite()
-	case 1:
-		target, err = parseTarget(flag.Arg(0))
-	default:
+	if flag.NArg() > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err != nil {
-		log.Fatal(err)
+	if flag.NArg() == 1 {
+		if target, err = parseTarget(flag.Arg(0)); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if *interact || filepath.Base(os.Args[0]) == "share" {
+		if err := interactive(server, sub, token, &target); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if target == nil {
+		if target, err = detectSite(); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if *server == "" {
-		log.Fatal("no server: pass -server or set GOTUNNEL_SERVER")
+		*server = loadConfig("server")
+	}
+	if *server == "" {
+		log.Fatal("no server: pass -server, set GOTUNNEL_SERVER, or run share once")
 	}
 	if *token == "" {
 		*token = loadToken()
@@ -138,6 +156,12 @@ func run(ctx context.Context, server, token, sub string, target *url.URL, handle
 	defer sess.Close()
 
 	fmt.Printf("\n  Forwarding  %s  →  %s\n\n", publicURL, target)
+	// Show the QR code on first connect, and again only if the URL changes.
+	if showQR && publicURL != "" && publicURL != lastQR {
+		printQR(os.Stdout, publicURL)
+		fmt.Println()
+		lastQR = publicURL
+	}
 
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
 	go func() {
