@@ -1,0 +1,19 @@
+[Unit]
+Description=gotunnel server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Tokens file should be root:gotunnel 0640.
+User=gotunnel
+Group=gotunnel
+ExecStart=/usr/local/bin/gotunnel-server -addr 127.0.0.1:8081 -domain example.com -tokens /etc/gotunnel/tokens
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
