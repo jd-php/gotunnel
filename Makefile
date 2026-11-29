@@ -14,10 +14,9 @@ server:
 linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/linux/gotunnel-server ./server
 
-# Installs gotunnel plus a "share" symlink that starts the interactive prompt.
+# Installs gotunnel into $(PREFIX)/bin.
 install: client
 	install -Dm755 bin/gotunnel $(PREFIX)/bin/gotunnel
-	ln -sf gotunnel $(PREFIX)/bin/share
 
 clean:
 	rm -rf bin
