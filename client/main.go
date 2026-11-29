@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -40,59 +39,65 @@ var (
 type errFatal struct{ error }
 
 func main() {
-	server := flag.String("server", os.Getenv("GOTUNNEL_SERVER"), "tunnel server domain, e.g. example.com (default: $GOTUNNEL_SERVER, else the last one used)")
-	token := flag.String("token", "", "auth token (default: $GOTUNNEL_TOKEN or ~/.config/gotunnel/token)")
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := flag.String("server", "", "tunnel server domain, e.g. example.com (default: $GOTUNNEL_SERVER, else server in the config)")
+	token := flag.String("token", "", "auth token (default: $GOTUNNEL_TOKEN, else token in the config)")
 	sub := flag.String("subdomain", "", "subdomain to claim (default: random)")
-	hostHeader := flag.String("host-header", "", `Host header sent to the local app: "" keeps the local host (e.g. localhost:8000), "public" keeps the public hostname, anything else is used literally`)
-	noQR := flag.Bool("no-qr", false, "don't print a QR code of the public URL")
-	interact := flag.Bool("i", false, "ask for the local site, domain and subdomain (the default when run as \"share\")")
-	saveToken := flag.String("save-token", "", "save a token to ~/.config/gotunnel/token and exit")
+	hostHeader := flag.String("host-header", cfg.get("host_header"), `Host header sent to the local app: "" keeps the local host (e.g. localhost:8000), "public" keeps the public hostname, anything else is used literally`)
+	noQR := flag.Bool("no-qr", cfg.get("qr") == "false", "don't print a QR code of the public URL")
+	interact := flag.Bool("i", false, "ask for the local site, domain and subdomain")
+	saveToken := flag.String("save-token", "", "save a token to the config and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n\n  share                                  (interactive: asks for site, domain, subdomain)\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\n")
+		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n\n  gotunnel -i                            (interactive: asks for site, domain, subdomain)\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\nSettings are read from %s; flags and GOTUNNEL_* variables override it.\n\n", cfg.path)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	showQR = !*noQR
 
 	if *saveToken != "" {
-		if err := writeToken(*saveToken); err != nil {
+		if err := cfg.set("token", strings.TrimSpace(*saveToken)); err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("token saved to", tokenPath())
+		fmt.Println("token saved to", cfg.path)
 		return
 	}
-	var target *url.URL
-	var err error
 	if flag.NArg() > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
+	var target *url.URL
 	if flag.NArg() == 1 {
 		if target, err = parseTarget(flag.Arg(0)); err != nil {
 			log.Fatal(err)
 		}
 	}
-	if *interact || filepath.Base(os.Args[0]) == "share" {
-		if err := interactive(server, sub, token, &target); err != nil {
+
+	// Precedence: flag, then environment, then config file.
+	*server = first(*server, os.Getenv("GOTUNNEL_SERVER"), cfg.get("server"))
+	*token = first(*token, os.Getenv("GOTUNNEL_TOKEN"), cfg.get("token"))
+	if *token == "" {
+		if !isTerminal() {
+			log.Fatalf("no token: pass -token, set GOTUNNEL_TOKEN, or add token to %s", cfg.path)
+		}
+		if err := firstRun(cfg, server, token); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if *interact {
+		if err := interactive(cfg, server, sub, &target); err != nil {
 			log.Fatal(err)
 		}
 	}
 	if target == nil {
-		if target, err = detectSite(); err != nil {
+		if target, err = detectSite(cfg.get("tld")); err != nil {
 			log.Fatal(err)
 		}
 	}
 	if *server == "" {
-		*server = loadConfig("server")
-	}
-	if *server == "" {
-		log.Fatal("no server: pass -server, set GOTUNNEL_SERVER, or run share once")
-	}
-	if *token == "" {
-		*token = loadToken()
-	}
-	if *token == "" {
-		log.Fatal("no token: pass -token, set GOTUNNEL_TOKEN, or run gotunnel -save-token <token>")
+		log.Fatalf("no server: pass -server, set GOTUNNEL_SERVER, or add server to %s", cfg.path)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -276,33 +281,12 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
+// first returns the first non-empty value.
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
 	}
-	return def
-}
-
-func tokenPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = filepath.Join(os.Getenv("HOME"), ".config")
-	}
-	return filepath.Join(dir, "gotunnel", "token")
-}
-
-func loadToken() string {
-	if v := os.Getenv("GOTUNNEL_TOKEN"); v != "" {
-		return v
-	}
-	b, _ := os.ReadFile(tokenPath())
-	return strings.TrimSpace(string(b))
-}
-
-func writeToken(t string) error {
-	p := tokenPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(p, []byte(strings.TrimSpace(t)+"\n"), 0o600)
+	return ""
 }

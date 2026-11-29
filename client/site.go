@@ -14,12 +14,12 @@ import (
 // detectSite maps the current directory to a local dev site, <dir>.<tld>,
 // without depending on any particular tool (lerd, Herd, Valet, …).
 // HTTPS is used when the site answers TLS on 443, otherwise HTTP.
-func detectSite() (*url.URL, error) {
+func detectSite(tld string) (*url.URL, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
-	host := strings.ToLower(filepath.Base(cwd)) + "." + strings.TrimPrefix(envOr("GOTUNNEL_TLD", "test"), ".")
+	host := strings.ToLower(filepath.Base(cwd)) + "." + strings.TrimPrefix(first(os.Getenv("GOTUNNEL_TLD"), tld, "test"), ".")
 	if _, err := net.LookupHost(host); err != nil {
 		return nil, fmt.Errorf("no target given and %s doesn't resolve; pass a port, host or URL", host)
 	}

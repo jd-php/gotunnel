@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,43 +11,84 @@ import (
 	"strings"
 )
 
-// interactive asks for the local site, server domain and subdomain, showing a
-// default for each in brackets; pressing Enter accepts it. The server and
-// token are remembered for next time.
-func interactive(server, sub, token *string, target **url.URL) error {
-	in := bufio.NewReader(os.Stdin)
-	ask := func(label, def string) (string, error) {
-		if def != "" {
-			fmt.Printf("  %-11s[%s]: ", label, def)
-		} else {
-			fmt.Printf("  %-11s: ", label)
-		}
-		line, err := in.ReadString('\n')
-		if err != nil && line == "" {
-			return "", fmt.Errorf("no input")
-		}
-		if v := strings.TrimSpace(line); v != "" {
-			return v, nil
-		}
-		return def, nil
-	}
-	fmt.Println()
+var stdin = bufio.NewReader(os.Stdin)
 
-	// Local site: default to <current dir>.test if it resolves.
-	def := ""
-	if *target != nil {
-		def = (*target).String()
-	} else if u, err := detectSite(); err == nil {
-		def = u.String()
+// ask prints a prompt with the default in brackets; Enter accepts it.
+func ask(label, def string) (string, error) {
+	if def != "" {
+		fmt.Printf("  %-11s[%s]: ", label, def)
+	} else {
+		fmt.Printf("  %-11s: ", label)
 	}
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no input")
+	}
+	if v := strings.TrimSpace(line); v != "" {
+		return v, nil
+	}
+	return def, nil
+}
+
+// askRequired repeats the prompt until it gets a non-empty answer.
+func askRequired(label, def, hint string) (string, error) {
 	for {
-		v, err := ask("Local site", def)
+		v, err := ask(label, def)
+		if err != nil || v != "" {
+			return v, err
+		}
+		fmt.Println("   ", hint)
+	}
+}
+
+func askServer(def string) (string, error) {
+	v, err := askRequired("Domain", def, "the domain your gotunnel-server runs on, e.g. example.com")
+	v = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(v, "https://"), "wss://"), "/")
+	return v, err
+}
+
+// firstRun asks for whatever the config is missing to connect (token, and
+// the server if none is set) and saves it.
+func firstRun(cfg *config, server, token *string) error {
+	fmt.Printf("\n  No token configured yet. It will be saved to %s\n\n", cfg.path)
+	if *server == "" {
+		v, err := askServer("")
 		if err != nil {
 			return err
 		}
-		if v == "" {
-			fmt.Println("    enter a port, host or URL (e.g. 8000 or myapp.test)")
-			continue
+		*server = v
+		if err := cfg.set("server", v); err != nil {
+			return err
+		}
+	}
+	v, err := askRequired("Token", "", "ask your server admin for one (openssl rand -hex 24 on the server)")
+	if err != nil {
+		return err
+	}
+	*token = v
+	if err := cfg.set("token", v); err != nil {
+		return err
+	}
+	fmt.Println()
+	return nil
+}
+
+// interactive asks for the local site, server domain and subdomain. The
+// domain chosen becomes the new default in the config.
+func interactive(cfg *config, server, sub *string, target **url.URL) error {
+	fmt.Println()
+
+	// Local site: default to <current dir>.<tld> if it resolves.
+	def := ""
+	if *target != nil {
+		def = (*target).String()
+	} else if u, err := detectSite(cfg.get("tld")); err == nil {
+		def = u.String()
+	}
+	for {
+		v, err := askRequired("Local site", def, "enter a port, host or URL (e.g. 8000 or myapp.test)")
+		if err != nil {
+			return err
 		}
 		u, err := parseTarget(v)
 		if err != nil {
@@ -57,49 +99,24 @@ func interactive(server, sub, token *string, target **url.URL) error {
 		break
 	}
 
-	// Server domain: flag/env, else the last one used.
-	def = *server
-	if def == "" {
-		def = loadConfig("server")
+	v, err := askServer(*server)
+	if err != nil {
+		return err
 	}
-	for *server = ""; *server == ""; {
-		v, err := ask("Domain", def)
-		if err != nil {
-			return err
-		}
-		*server = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(v, "https://"), "wss://"), "/")
-		if *server == "" {
-			fmt.Println("    the domain your gotunnel-server runs on, e.g. example.com")
-		}
+	if v != cfg.get("server") {
+		cfg.set("server", v)
 	}
-	saveConfig("server", *server)
+	*server = v
 
 	// Subdomain: flag, else the current folder name; empty means random.
 	def = *sub
 	if def == "" {
 		def = folderSubdomain()
 	}
-	v, err := ask("Subdomain", def)
-	if err != nil {
+	if v, err = ask("Subdomain", def); err != nil {
 		return err
 	}
 	*sub = strings.ToLower(v)
-
-	if *token == "" {
-		*token = loadToken()
-	}
-	if *token == "" {
-		v, err := ask("Token", "")
-		if err != nil {
-			return err
-		}
-		*token = v
-		if v != "" {
-			if err := writeToken(v); err == nil {
-				fmt.Println("    token saved to", tokenPath())
-			}
-		}
-	}
 	return nil
 }
 
@@ -117,18 +134,4 @@ func folderSubdomain() string {
 		s = strings.TrimRight(s[:63], "-")
 	}
 	return s
-}
-
-func configPath(name string) string { return filepath.Join(filepath.Dir(tokenPath()), name) }
-
-func loadConfig(name string) string {
-	b, _ := os.ReadFile(configPath(name))
-	return strings.TrimSpace(string(b))
-}
-
-func saveConfig(name, v string) {
-	p := configPath(name)
-	if os.MkdirAll(filepath.Dir(p), 0o700) == nil {
-		os.WriteFile(p, []byte(v+"\n"), 0o600)
-	}
 }
