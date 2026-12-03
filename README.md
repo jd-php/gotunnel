@@ -33,14 +33,31 @@ browser ─https─▶ Caddy ─http─▶ gotunnel-server ══ yamux over wss
 
 ## Install
 
-Download a binary for macOS or Linux from the [releases page](https://github.com/jd-php/gotunnel/releases),
-or with Go:
+macOS or Linux (Intel or ARM):
 
 ```
-go install github.com/jd-php/gotunnel/client@latest   # installs as "client"; rename to gotunnel
+curl -fsSL https://raw.githubusercontent.com/jd-php/gotunnel/main/install.sh | sh
 ```
 
-Or clone and build:
+The script downloads the latest release for your machine, checks it against the release's
+checksums and installs `gotunnel` to `/usr/local/bin` (asking for sudo if needed). Set
+`GOTUNNEL_INSTALL_DIR` to put it somewhere else. Then run `gotunnel` in a project folder; the
+first run asks for your token.
+
+You can also download an archive yourself from the
+[releases page](https://github.com/jd-php/gotunnel/releases). On macOS, a binary downloaded with a
+browser is blocked until you run `xattr -d com.apple.quarantine gotunnel`.
+
+### Updating
+
+```
+gotunnel update          # sudo gotunnel update if it lives in /usr/local/bin and that isn't writable
+```
+
+It downloads the latest release for your OS and CPU, verifies the checksum and replaces itself.
+Running the install script again does the same. When a tunnel starts, gotunnel prints a one-line
+notice if a newer version exists (checked at most once a day; `update_check = false` in the config
+turns it off). `gotunnel -version` shows what you have.
 
 ## Build
 
@@ -80,7 +97,7 @@ server = example.com
 token = 4f9c…
 ```
 
-Optional keys: `tld` (default `test`, for `<current dir>.<tld>` detection), `host_header`
+Optional keys: `update_check = false` (no update notice), `tld` (default `test`, for `<current dir>.<tld>` detection), `host_header`
 (see `-host-header`) and `qr = false` to hide the QR code. Lines starting with `#` are comments.
 
 Flags win over `GOTUNNEL_SERVER` / `GOTUNNEL_TOKEN` / `GOTUNNEL_TLD`, which win over the file.
@@ -133,11 +150,14 @@ so that generated URLs use the public HTTPS address.
 
 ## Releasing
 
-Push a tag and GitHub Actions builds the client (macOS and Linux, amd64 and arm64) and server
-(Linux), then publishes them with checksums as a release:
+Push a tag and GitHub Actions vets and tests the code, builds the client (macOS and Linux, amd64
+and arm64) and server (Linux) with the tag as their version, and publishes them with checksums as
+a release:
 
 ```
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
-On macOS, a downloaded binary is quarantined until you run `xattr -d com.apple.quarantine gotunnel`.
+Archive names carry no version (`gotunnel_darwin_arm64.tar.gz`), so
+`/releases/latest/download/<name>` always serves the newest build; the install script and
+`gotunnel update` rely on that.

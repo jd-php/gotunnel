@@ -34,8 +34,9 @@ import (
 const defaultServer = "share-dev.co.uk"
 
 var (
-	showQR = true
-	lastQR string
+	showQR       = true
+	lastQR       string
+	updateNotice atomic.Value // string: "Update available" line, if any
 )
 
 // errFatal marks errors that reconnecting won't fix (bad token, name taken).
@@ -53,13 +54,24 @@ func main() {
 	noQR := flag.Bool("no-qr", cfg.get("qr") == "false", "don't print a QR code of the public URL")
 	interact := flag.Bool("i", false, "ask for the local site, domain and subdomain")
 	saveToken := flag.String("save-token", "", "save a token to the config and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n\n  gotunnel -i                            (interactive: asks for site, domain, subdomain)\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\nSettings are read from %s; flags and GOTUNNEL_* variables override it.\n\n", cfg.path)
+		fmt.Fprintf(os.Stderr, "usage: gotunnel [flags] [port | host | url]\n       gotunnel update                  (install the latest release)\n\n  gotunnel -i                            (interactive: asks for site, domain, subdomain)\n  gotunnel -subdomain myapp              (https://<current dir>.test)\n  gotunnel -subdomain myapp myapp.test   (same as https://myapp.test)\n  gotunnel 8000                          (http://localhost:8000)\n\nSettings are read from %s; flags and GOTUNNEL_* variables override it.\n\n", cfg.path)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	showQR = !*noQR
 
+	if *showVersion {
+		fmt.Println("gotunnel", version)
+		return
+	}
+	if flag.NArg() == 1 && flag.Arg(0) == "update" {
+		if err := selfUpdate(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *saveToken != "" {
 		if err := cfg.set("token", strings.TrimSpace(*saveToken)); err != nil {
 			log.Fatal(err)
@@ -106,6 +118,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	go func() { updateNotice.Store(updateMessage(cfg)) }()
 	handler := newLocalProxy(target, *hostHeader)
 	backoff := time.Second
 	for {
@@ -169,6 +182,9 @@ func run(ctx context.Context, server, token, sub string, target *url.URL, handle
 		printQR(os.Stdout, publicURL)
 		fmt.Println()
 		lastQR = publicURL
+		if msg, _ := updateNotice.Load().(string); msg != "" {
+			fmt.Print(msg)
+		}
 	}
 
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}

@@ -12,14 +12,14 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
-      - name: Vet
-        run: go vet ./...
+      - name: Vet and test
+        run: go vet ./... && go test ./...
 
       - name: Build
         env:
@@ -27,10 +27,12 @@ jobs:
         run: |
           set -eu
           mkdir -p dist
+          # Asset names carry no version, so /releases/latest/download/<name>
+          # always points at the newest build (used by install.sh and gotunnel update).
           build() { # os arch package binary
-            dir="$4_${GITHUB_REF_NAME}_$1_$2"
+            dir="$4_$1_$2"
             mkdir -p "dist/$dir"
-            GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w" -o "dist/$dir/$4" "./$3"
+            GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o "dist/$dir/$4" "./$3"
             cp README.md LICENSE "dist/$dir/"
             tar -C dist -czf "dist/$dir.tar.gz" "$dir"
             rm -r "dist/$dir"
