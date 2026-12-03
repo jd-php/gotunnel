@@ -49,9 +49,19 @@ type server struct {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8081", "listen address (behind TLS proxy)")
 	domain := flag.String("domain", "", "base domain, e.g. example.com (required)")
-	tokensPath := flag.String("tokens", "/etc/gotunnel/tokens", `token file: one "token name" per line; reloaded on SIGHUP`)
+	tokensPath := flag.String("tokens", "/etc/gotunnel/tokens", `token file: one "token name" per line; reloaded when it changes or on SIGHUP`)
 	reserved := flag.String("reserved", "www,api,admin,mail,expose", "comma-separated subdomains clients may not claim")
+	newToken := flag.String("new-token", "", "generate a token for `name`, add it to the token file, print it and exit")
 	flag.Parse()
+	if *newToken != "" {
+		tok, err := addToken(*tokensPath, *newToken)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Fprintf(os.Stderr, "added token for %s to %s (a running server picks it up within a few seconds)\n", *newToken, *tokensPath)
+		fmt.Println(tok)
+		return
+	}
 	if *domain == "" {
 		log.Fatal("-domain is required")
 	}
@@ -70,15 +80,7 @@ func main() {
 		log.Fatalf("tokens: %v", err)
 	}
 
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	go func() {
-		for range hup {
-			if err := s.loadTokens(*tokensPath); err != nil {
-				log.Printf("reload tokens: %v", err)
-			}
-		}
-	}()
+	go s.watchTokens(*tokensPath)
 
 	srv := &http.Server{
 		Addr:              *addr,

@@ -52,7 +52,7 @@ func askServer(def string) (string, error) {
 func firstRun(cfg *config, server, token *string) error {
 	fmt.Printf("\n  No token configured yet. It will be saved to %s\n\n", cfg.path)
 	if *server == "" {
-		v, err := askServer("")
+		v, err := askServer(defaultServer)
 		if err != nil {
 			return err
 		}
@@ -99,7 +99,7 @@ func interactive(cfg *config, server, sub *string, target **url.URL) error {
 		break
 	}
 
-	v, err := askServer(*server)
+	v, err := askServer(first(*server, defaultServer))
 	if err != nil {
 		return err
 	}

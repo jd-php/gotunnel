@@ -30,6 +30,9 @@ import (
 	"github.com/jd-php/gotunnel/proto"
 )
 
+// defaultServer is used when no -server, GOTUNNEL_SERVER or config value is set.
+const defaultServer = "share-dev.co.uk"
+
 var (
 	showQR = true
 	lastQR string
@@ -43,7 +46,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	server := flag.String("server", "", "tunnel server domain, e.g. example.com (default: $GOTUNNEL_SERVER, else server in the config)")
+	server := flag.String("server", "", "tunnel server domain (default: $GOTUNNEL_SERVER, else server in the config, else "+defaultServer+")")
 	token := flag.String("token", "", "auth token (default: $GOTUNNEL_TOKEN, else token in the config)")
 	sub := flag.String("subdomain", "", "subdomain to claim (default: random)")
 	hostHeader := flag.String("host-header", cfg.get("host_header"), `Host header sent to the local app: "" keeps the local host (e.g. localhost:8000), "public" keeps the public hostname, anything else is used literally`)
@@ -97,7 +100,7 @@ func main() {
 		}
 	}
 	if *server == "" {
-		log.Fatalf("no server: pass -server, set GOTUNNEL_SERVER, or add server to %s", cfg.path)
+		*server = defaultServer
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

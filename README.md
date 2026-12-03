@@ -59,16 +59,19 @@ Or without make: `go build -o bin/gotunnel ./client` and `go build -o bin/gotunn
 gotunnel-server -domain example.com -addr 127.0.0.1:8081 -tokens /etc/gotunnel/tokens
 ```
 
-- `/etc/gotunnel/tokens`: one `token name` per line; `#` starts a comment. Send `SIGHUP`
-  (`systemctl reload gotunnel-server`) to reload it without dropping tunnels.
-  Generate a token with `openssl rand -hex 24`.
+- `/etc/gotunnel/tokens`: one `token name` per line; `#` starts a comment. The server reloads it
+  within a couple of seconds of any change (or on `SIGHUP`), without dropping tunnels.
+- Add a user with `sudo gotunnel-server -new-token joe`: it generates a random token, appends it to
+  the file (creating it `root:gotunnel 0640` if needed) and prints it for you to hand out.
+  Revoke a token by deleting its line.
 - `-reserved`: subdomains clients can't claim (default `www,api,admin,mail,expose`).
 - Point Caddy's `<domain>, *.<domain>` site at `-addr`. See `server/deploy/gotunnel-server.service`
   for a systemd unit.
 
 ## Client
 
-The first time you run `gotunnel` it asks for your server's domain and a token, and saves them
+The server defaults to `share-dev.co.uk`. The first time you run `gotunnel` it asks for the domain
+(press Enter to keep the default) and a token, and saves them
 to `~/.config/gotunnel/config` (also on macOS; `$XDG_CONFIG_HOME` is respected):
 
 ```
@@ -118,7 +121,7 @@ verification is skipped for local certificates.
 
 | flag | default | |
 |---|---|---|
-| `-server` | `$GOTUNNEL_SERVER`, else `server` in the config | server domain (`localhost:PORT` uses plain ws, for testing) |
+| `-server` | `$GOTUNNEL_SERVER`, else `server` in the config, else `share-dev.co.uk` | server domain (`localhost:PORT` uses plain ws, for testing) |
 | `-token` | `$GOTUNNEL_TOKEN`, else `token` in the config | |
 | `-subdomain` | random | |
 | `-no-qr` | off | don't print a QR code of the public URL |
